@@ -1,62 +1,95 @@
 <?php
-// C:\xampp\htdocs\doli\htdocs\custom\ai_scoring\index.php
 require_once dirname(__FILE__).'/../../main.inc.php';
-llxHeader('', 'CréditIQ — Scoring IA Credit Risk');
+llxHeader('', 'Scoring IA — Crédit Risk');
 
-// ── Appel API Flask ──
-$api_url  = 'http://localhost:5000/api/scoring/dashboard';
-$response = @file_get_contents($api_url);
+// ── Appel API Flask via cURL (plus fiable que file_get_contents sous XAMPP) ──
+function call_flask_api($url) {
+    if (!function_exists('curl_init')) return false;
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 20,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_HTTPHEADER     => ['Accept: application/json'],
+    ]);
+    $response = curl_exec($ch);
+    $err      = curl_error($ch);
+    curl_close($ch);
+    return ($response !== false && $response !== '') ? $response : false;
+}
+
+$response = call_flask_api('http://127.0.0.1:5000/api/scoring/dashboard');
+
+if ($response === false) {
+    $response = call_flask_api('http://localhost:5000/api/scoring/dashboard');
+}
+
+// Fallback file_get_contents si cURL absent
+if ($response === false) {
+    $ctx      = stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true]]);
+    $response = @file_get_contents('http://127.0.0.1:5000/api/scoring/dashboard', false, $ctx);
+}
 
 if (!$response) {
+    $err = error_get_last();
     print '
-    <div style="padding:60px 20px; text-align:center; font-family:sans-serif;">
-        <div style="display:inline-block; background:#1E293B; border-left:4px solid #F43F5E;
-                    border-radius:8px; padding:32px 48px; max-width:480px;">
-            <div style="font-size:48px; margin-bottom:16px;">&#9888;&#65039;</div>
-            <h2 style="color:#F1F5F9; margin:0 0 12px; font-size:18px;">Service de scoring indisponible</h2>
-            <p style="color:#94A3B8; font-size:14px; line-height:1.6; margin:0 0 20px;">
+    <div style="padding:60px 20px;text-align:center;font-family:system-ui,sans-serif;">
+        <div style="display:inline-block;background:#fff;border:0.5px solid #e2e8f0;
+                    border-left:3px solid #dc2626;border-radius:8px;
+                    padding:32px 48px;max-width:560px;text-align:left;">
+            <div style="font-size:13px;font-weight:500;color:#1e293b;margin-bottom:8px;">
+                Service de scoring indisponible
+            </div>
+            <p style="color:#64748b;font-size:12px;line-height:1.6;margin:0 0 16px;">
                 Lancez le serveur Flask avant d\'accéder au dashboard.
             </p>
-            <code style="display:block; background:#0F172A; color:#10B981;
-                         padding:12px 16px; border-radius:6px; font-size:13px;">
+            <code style="display:block;background:#f8fafc;color:#1d4ed8;border:0.5px solid #e2e8f0;
+                         padding:10px 14px;border-radius:6px;font-size:12px;margin-bottom:12px;">
                 python scoring_api.py
             </code>
-            <p style="color:#64748B; font-size:12px; margin-top:12px;">
-                API attendue sur <strong style="color:#06B6D4;">localhost:5000</strong>
-            </p>
-        </div>
+            <p style="color:#94a3b8;font-size:11px;margin:0;">
+                API attendue sur <strong style="color:#0e7490;">127.0.0.1:5000</strong>
+                · cURL : ' . (function_exists('curl_init') ? '✅' : '❌ non disponible') . '
+            </p>';
+    if ($err && isset($err['message'])) {
+        print '<details style="margin-top:10px;">
+            <summary style="font-size:11px;color:#64748b;cursor:pointer;">Détail erreur</summary>
+            <pre style="font-size:10px;color:#dc2626;background:#fef2f2;padding:8px;border-radius:4px;margin-top:6px;overflow:auto;">'
+            . htmlspecialchars($err['message']) . '</pre></details>';
+    }
+    print '</div></div>';
+    llxFooter();
+    exit;
+}
+
+$json = json_decode($response, true);
+
+if (!isset($json['data']) || $json['status'] !== 'ok') {
+    print '<div style="padding:40px;font-family:system-ui,sans-serif;color:#dc2626;">
+        Erreur API : ' . htmlspecialchars($json['message'] ?? 'Réponse invalide') . '
+        <pre style="font-size:11px;color:#64748b;margin-top:8px;">' . htmlspecialchars(substr($response, 0, 500)) . '</pre>
     </div>';
     llxFooter();
     exit;
 }
 
-$json    = json_decode($response, true);
-$json    = json_decode($response, true);
-// DEBUG TEMPORAIRE
-echo '<!-- JSON keys: ' . implode(', ', array_keys($json)) . ' -->';
-echo '<!-- DATA keys: ' . implode(', ', array_keys($json['data'] ?? [])) . ' -->';
 $data    = $json['data'];
 $js_data = json_encode(
     $data,
     JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE
 );
 
-// ── Trouver le nom du bundle Vite (hash dans le nom de fichier) ──
 $assets_dir = dirname(__FILE__).'/assets/';
 $js_file    = '';
 $css_file   = '';
 
 if (is_dir($assets_dir)) {
     foreach (glob($assets_dir.'*.js') as $f) {
-        // On prend le fichier JS principal (index-XXXXX.js)
-        if (strpos(basename($f), 'index-') === 0) {
-            $js_file = basename($f);
-        }
+        if (strpos(basename($f), 'index-') === 0) { $js_file = basename($f); }
     }
     foreach (glob($assets_dir.'*.css') as $f) {
-        if (strpos(basename($f), 'index-') === 0) {
-            $css_file = basename($f);
-        }
+        if (strpos(basename($f), 'index-') === 0) { $css_file = basename($f); }
     }
 }
 
@@ -66,65 +99,26 @@ $base_url = '/doli/htdocs/custom/ai_scoring/assets/';
 <?php if ($css_file): ?>
 <link rel="stylesheet" href="<?= $base_url . $css_file ?>">
 <?php endif; ?>
+
 <style>
-  /* Conteneur principal Dolibarr */
-  #id-right,
-  .id-right,
-  div#id-right,
-  .fiche,
-  .fichecenter,
-  div.fiche {
-    margin: 0 !important;
-    padding: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
+  #id-right,.id-right,div#id-right,.fiche,.fichecenter,div.fiche {
+    margin:0!important;padding:0!important;width:100%!important;max-width:100%!important;
   }
-
-  /* Wrapper global de la page */
-  #id-container,
-  .id-container {
-    padding: 0 !important;
-    margin: 0 !important;
-  }
-
-  /* Titre de page llxHeader */
-  .titre,
-  h1.pagetitle,
-  div.titre {
-    display: none !important;
-  }
-
-  /* Breadcrumb éventuel */
-  .breadcrumbs,
-  #breadcrumb,
-  .breadcrumb {
-    display: none !important;
-  }
-
-  /* Le mount point prend toute la place */
-  #creditiq-root {
-    width: 100%;
-    margin: 0;
-    padding: 0;
-  }
+  #id-container,.id-container { padding:0!important;margin:0!important; }
+  .titre,h1.pagetitle,div.titre,.breadcrumbs,#breadcrumb,.breadcrumb { display:none!important; }
+  #scoring-root { width:100%;margin:0;padding:0; }
 </style>
-<!-- Données injectées par PHP avant le bundle React -->
-<script>
-  window.__D = <?= $js_data ?>;
-</script>
 
-<!-- Mount point React -->
-<div id="creditiq-root"></div>
+<script>window.__D = <?= $js_data ?>;</script>
+<div id="scoring-root"></div>
 
 <?php if ($js_file): ?>
 <script type="module" src="<?= $base_url . $js_file ?>"></script>
 <?php else: ?>
-<div style="padding:40px; text-align:center; font-family:sans-serif; color:#64748B;">
-    <p>&#9888; Bundle React introuvable dans <code>custom/ai_scoring/assets/</code></p>
-    <p style="margin-top:8px; font-size:13px;">
-        Compilez d'abord le projet Vite :<br>
-        <code style="background:#F1F5F9; padding:4px 8px; border-radius:4px;">npm run build</code><br>
-        puis copiez le contenu de <code>dist/assets/</code> dans <code>custom/ai_scoring/assets/</code>
+<div style="padding:40px;text-align:center;font-family:system-ui,sans-serif;color:#64748b;">
+    <p>Bundle React introuvable dans <code>custom/ai_scoring/assets/</code></p>
+    <p style="font-size:12px;margin-top:8px;">
+        <code>npm run build</code> puis copiez <code>dist/assets/</code> → <code>custom/ai_scoring/assets/</code>
     </p>
 </div>
 <?php endif; ?>
